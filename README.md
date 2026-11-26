@@ -17,7 +17,8 @@ pip install -r requirements.txt
 python scripts/download_datasets.py
 ```
 
-Downloads BUSI, BRISC and HAM10000 into `data/raw/` (Kaggle API token required). The partitions are in `splits/`.
+Downloads BUSI, BRISC and HAM10000 into `data/raw/` (Kaggle API token required). The BUSI and HAM10000 partitions are in
+`splits/`; the BRISC validation split is drawn on first use (class-stratified, random state 42) and written to `splits/`.
 
 ## Training and testing
 

@@ -19,7 +19,7 @@ REGION_LEVELS = (0, 1)
 DS_SEG_W, DS_CLF_W, DS_CAM_W, REGION_W = 0.4, 0.1, 0.1, 0.4
 BYPASS_P = 0.3
 BN_MOMENTUM = 0.1
-ABLATIONS = ("no_tim", "no_c2s", "no_s2c", "gate_one", "gate_const", "no_gsup", "gate_aiw", "no_gctx_pres")
+ABLATIONS = ("no_tim", "no_c2s", "no_s2c", "gate_one", "gate_half", "no_gsup", "no_gctx_pres")
 
 
 def bn_layer(c, d=2):
@@ -261,52 +261,14 @@ class UPAGate(nn.Module):
 
 
 class FixedGate(nn.Module):
-    """Ablation (e): w = 1."""
+    """Ablations (e) and (f): w fixed at 1 or 0.5."""
 
-    def forward(self, D, D_enh, f, f_enh, extra=None):
-        return D.new_ones((D.shape[0], 2), dtype=torch.float32), None
-
-
-class ConstGate(nn.Module):
-    """Ablation (f): one learned constant pair per level."""
-
-    def __init__(self):
+    def __init__(self, value):
         super().__init__()
-        self.theta = nn.Parameter(torch.zeros(2))
+        self.value = value
 
     def forward(self, D, D_enh, f, f_enh, extra=None):
-        return torch.sigmoid(self.theta.float()).expand(D.shape[0], 2), None
-
-
-def activation_dispersion(x):
-    x = x.float()
-    if x.dim() == 4:
-        return x.var(dim=(2, 3), unbiased=False).mean(1, keepdim=True)
-    return x.var(dim=1, unbiased=False, keepdim=True)
-
-
-class AIWGate(nn.Module):
-    """Ablation (h): AIW weighting, a softmax over the two streams from the dispersion of the exchanged features,
-    normalised by its training-set mean after training (calibrate_aiw)."""
-
-    def __init__(self):
-        super().__init__()
-        self.net = nn.Sequential(nn.Linear(2, 32), nn.ReLU(), nn.Linear(32, 2))
-        self.register_buffer("pop_seg", torch.zeros(()))
-        self.register_buffer("pop_clf", torch.zeros(()))
-        self.register_buffer("calibrated", torch.zeros(()))
-        self.collect = None
-
-    def forward(self, D, D_enh, f, f_enh, extra=None):
-        vs, vc = activation_dispersion(D_enh), activation_dispersion(f_enh)
-        if self.collect is not None:
-            self.collect.append((vs.sum().item(), vc.sum().item(), D.shape[0]))
-        if not self.training and self.calibrated > 0:
-            ms, mc = self.pop_seg, self.pop_clf
-        else:
-            ms, mc = vs.mean(), vc.mean()
-        out = self.net(torch.cat([vs / (ms + 1e-8), vc / (mc + 1e-8)], 1))
-        return torch.softmax(out, 1), out
+        return D.new_full((D.shape[0], 2), self.value, dtype=torch.float32), None
 
 
 class BTINet(nn.Module):
@@ -316,7 +278,7 @@ class BTINet(nn.Module):
         self.ablation, self.K = ablation, num_classes
         self.tim = ablation != "no_tim"
         directions = {"no_c2s": ("s2c",), "no_s2c": ("c2s",)}.get(ablation, ("s2c", "c2s"))
-        self.gate = {"gate_one": "one", "gate_const": "const", "gate_aiw": "aiw"}.get(ablation, "upa")
+        self.gate = {"gate_one": "one", "gate_half": "half"}.get(ablation, "upa")
         self.supervised = self.tim and self.gate == "upa" and ablation != "no_gsup"
         context = ablation != "no_gctx_pres"
 
@@ -337,7 +299,7 @@ class BTINet(nn.Module):
         self.ds_seg = nn.ModuleList([nn.Conv2d(c, 1, 1) for c in DEC])
         self.ds_clf = nn.ModuleList([nn.Linear(CLF_C, num_classes) for _ in DEC])
         self.tims = nn.ModuleList([TaskInteraction(c, num_classes, directions) if self.tim else nn.Identity() for c in DEC])
-        gate = {"upa": UPAGate, "one": lambda c: FixedGate(), "const": lambda c: ConstGate(), "aiw": lambda c: AIWGate()}[self.gate]
+        gate = {"upa": UPAGate, "one": lambda c: FixedGate(1.0), "half": lambda c: FixedGate(0.5)}[self.gate]
         self.blend_gates = nn.ModuleList([gate(c) if self.tim else nn.Identity() for c in DEC])
         self.ms = nn.Sequential(nn.Conv2d(sum(DEC), 64, 1, bias=False), bn_layer(64), nn.ReLU(),
                                 nn.Conv2d(64, 64, 3, padding=1, bias=False), bn_layer(64), nn.ReLU(), nn.Conv2d(64, 1, 1))
@@ -551,22 +513,3 @@ class BTINet(nn.Module):
             d = D_fin
             outs.append(d); ffins.append(f_fin); f_prev = f_fin
         return self.outputs(outs, size, self.pooled(e), ffins)
-
-
-@torch.no_grad()
-def calibrate_aiw(model, X, to_device, batch=24):
-    """Ablation (h): replaces the batch means of the AIW gates by their training-set means."""
-    model.eval()
-    stats = {}
-    for lvl, g in enumerate(model.blend_gates):
-        if not isinstance(g, AIWGate):
-            continue
-        g.collect = []
-        for i in range(0, len(X), batch):
-            with torch.autocast(model.mean.device.type, dtype=torch.float16, enabled=model.mean.is_cuda):
-                model(to_device(X[i:i + batch]))
-        ss, sc, n = map(sum, zip(*g.collect))
-        g.collect = None
-        g.pop_seg.fill_(ss / n); g.pop_clf.fill_(sc / n); g.calibrated.fill_(1.0)
-        stats["L%d" % (lvl + 1)] = (ss / n, sc / n)
-    return stats

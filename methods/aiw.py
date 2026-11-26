@@ -5,9 +5,16 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from btinet.model import AttentionGate, ResidualBlock, activation_dispersion, bn_layer
+from btinet.model import AttentionGate, ResidualBlock, bn_layer
 
 DEVICE = "cuda" if torch.cuda.is_available() else "cpu"
+
+
+def activation_dispersion(x):
+    x = x.float()
+    if x.dim() == 4:
+        return x.var(dim=(2, 3), unbiased=False).mean(1, keepdim=True)
+    return x.var(dim=1, unbiased=False, keepdim=True)
 
 
 class TaskInteractionModule(nn.Module):

@@ -117,4 +117,4 @@ def complexity(model):
     x = channels_last(torch.rand(1, 3, 224, 224, device=DEV) * 255)
     with FlopCounterMode(display=False) as fc:
         model(x)
-    return {"params_M": round(sum(p.numel() for p in model.parameters()) / 1e6, 3), "GFLOPs": round(fc.get_total_flops() / 2e9, 2)}
+    return {"params_M": round(sum(p.numel() for p in model.parameters()) / 1e6, 3), "GMACs": round(fc.get_total_flops() / 2e9, 2)}

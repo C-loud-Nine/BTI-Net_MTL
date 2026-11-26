@@ -2,8 +2,8 @@
 
     python train_btinet.py <BUSI|BRISC|HAM10000> <seed> <output folder> [ablation]
 
-ablation (Table V): no_tim (b), no_c2s (c: seg->cls only), no_s2c (d: cls->seg only), gate_one (e), gate_const (f),
-no_gsup (g), gate_aiw (h), no_gctx_pres (i).
+ablation (Table V): no_tim (b), no_c2s (c: seg->cls only), no_s2c (d: cls->seg only), gate_one (e), gate_half (f),
+no_gsup (g), no_gctx_pres (h).
 """
 import os
 import sys
@@ -19,7 +19,7 @@ from sklearn.metrics import roc_auc_score
 from btinet import evaluation as ev
 from btinet import protocol as pr
 from btinet.common import DATASETS, save_json
-from btinet.model import BTINet, calibrate_aiw
+from btinet.model import BTINet
 
 LAMBDA = 1.0
 
@@ -139,16 +139,12 @@ def main(ds, seed, out, ablation=None):
     hist, info = pr.fit(model, step, Xg, Mg, Yg, lambda mdl: ev.val_metrics(mdl, Xv, Mv, Yv), seed, compiled=(fwd_c,))
     del Xg, Mg, Yg
     pd.DataFrame(hist).to_csv(os.path.join(out, "history.csv"), index=False)
-    calib = None
-    if model.gate == "aiw":
-        to_dev = lambda a: ev.channels_last(torch.from_numpy(np.ascontiguousarray(a)).to(pr.DEV).permute(0, 3, 1, 2).float())
-        calib = calibrate_aiw(model, d["X"][tr], to_dev)
     gates = gate_statistics(model, Xv, Mv.float(), Yv) if model.tim and model.gate == "upa" else {}
     Xt, Mt, Yt = ev.to_device(d, te)
     test = ev.evaluate(model, Xt, Mt, Yt, classes, list(d["FILES"][te]), d["GROUP"][te], out)
     res = {"dataset": ds, "model": "BTI-Net", "ablation": ablation, "seed": seed, **info,
            "n": {"train": int(len(tr)), "val": int(len(va)), "test": int(len(te))},
-           "validation": ev.val_metrics(model, Xv, Mv, Yv), "gates": gates, "aiw_calibration": calib,
+           "validation": ev.val_metrics(model, Xv, Mv, Yv), "gates": gates,
            "test": test, "complexity": ev.complexity(model), "minutes": round((time.time() - t0) / 60, 1)}
     if model.pres and model._empty >= 0:
         res["presence"] = {"alpha": float(model.pres_alpha), "beta": float(model.pres_beta),

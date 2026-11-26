@@ -22,7 +22,7 @@ if [[ "$WHAT" == all || "$WHAT" == btinet ]]; then
   ABL= run btinet full btinet
 fi
 if [[ "$WHAT" == all || "$WHAT" == ablations ]]; then
-  for ABL in no_tim no_c2s no_s2c gate_one gate_const no_gsup gate_aiw no_gctx_pres; do
+  for ABL in no_tim no_c2s no_s2c gate_one gate_half no_gsup no_gctx_pres; do
     run ablations "$ABL" btinet
   done
 fi
